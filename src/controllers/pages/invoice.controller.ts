@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
-import { pathParam } from '../../lib/request';
+import { pathParam, queryText } from '../../lib/request';
+import { toInvoiceLang } from '../../lib/i18n';
 import { HttpError } from '../../lib/http';
 import { publicInvoiceUrl } from '../../lib/url';
 import { currentUser } from '../../middleware/auth';
@@ -142,6 +143,38 @@ export async function setStatus(req: Request, res: Response): Promise<void> {
   }
 }
 
+/** The owner accepting a client's payment claim: this is what marks it paid. */
+export async function confirmPayment(req: Request, res: Response): Promise<void> {
+  const user = currentUser(req);
+  try {
+    const invoice = await Invoice.markPaid(user.id, pathParam(req.params.id));
+    redirectWith(res, `/invoices/${invoice.id}`, { notice: `${invoice.number} marked as paid.` });
+  } catch (error) {
+    if (error instanceof HttpError) {
+      redirectWith(res, `/invoices/${pathParam(req.params.id)}`, { error: error.message });
+      return;
+    }
+    throw error;
+  }
+}
+
+/** The owner rejecting a claim: the invoice stays unpaid and the claim is cleared. */
+export async function dismissClaim(req: Request, res: Response): Promise<void> {
+  const user = currentUser(req);
+  try {
+    const invoice = await Invoice.dismissClaim(user.id, pathParam(req.params.id));
+    redirectWith(res, `/invoices/${invoice.id}`, {
+      notice: `Payment claim on ${invoice.number} dismissed. The invoice is still unpaid.`,
+    });
+  } catch (error) {
+    if (error instanceof HttpError) {
+      redirectWith(res, `/invoices/${pathParam(req.params.id)}`, { error: error.message });
+      return;
+    }
+    throw error;
+  }
+}
+
 export async function destroy(req: Request, res: Response): Promise<void> {
   const user = currentUser(req);
   try {
@@ -160,7 +193,9 @@ export async function downloadPdf(req: Request, res: Response): Promise<void> {
   const user = currentUser(req);
   const own = await Invoice.findById(user.id, pathParam(req.params.id));
   const invoice = await Invoice.findByPublicId(own.publicId);
-  const pdf = await renderInvoicePdf(invoice);
+  const requested = queryText(req.query.lang);
+  const lang = requested ? toInvoiceLang(requested, toInvoiceLang(invoice.user.invoiceLanguage)) : undefined;
+  const pdf = await renderInvoicePdf(invoice, lang ? { lang } : {});
 
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${invoice.number}.pdf"`);

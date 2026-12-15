@@ -112,6 +112,43 @@
     });
   });
 
+  /* ---------------- Logo upload ----------------
+   * The file never leaves the browser as a file: it is read into a data URL and
+   * posted in a hidden field, so the server needs no multipart parser. */
+  var logoInput = document.querySelector('[data-logo-input]');
+  if (logoInput) {
+    var logoField = document.getElementById('logo-data-url');
+    var logoSubmit = document.getElementById('logo-submit');
+    var logoPreview = document.getElementById('logo-preview');
+    var LOGO_MAX = 300 * 1024;
+    var ALLOWED = ['image/png', 'image/jpeg', 'image/webp'];
+
+    logoInput.addEventListener('change', function () {
+      var file = logoInput.files && logoInput.files[0];
+      if (!file) return;
+
+      if (ALLOWED.indexOf(file.type) === -1) {
+        window.alert('Upload a PNG, JPEG or WebP image.');
+        logoInput.value = '';
+        return;
+      }
+      if (file.size > LOGO_MAX) {
+        window.alert('Keep the logo under 300 KB.');
+        logoInput.value = '';
+        return;
+      }
+
+      var reader = new FileReader();
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '');
+        if (logoField) logoField.value = dataUrl;
+        if (logoPreview) logoPreview.innerHTML = '<img alt="Selected logo" src="' + dataUrl + '" />';
+        if (logoSubmit) logoSubmit.disabled = false;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   /* ---------------- Destructive actions ---------------- */
   document.querySelectorAll('form[data-confirm]').forEach(function (formEl) {
     formEl.addEventListener('submit', function (event) {

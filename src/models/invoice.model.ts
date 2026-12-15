@@ -24,6 +24,11 @@ export const publicInvoiceInclude = {
       businessPhone: true,
       businessAddress: true,
       currency: true,
+      taxRegistrationNumber: true,
+      invoiceLanguage: true,
+      logoMimeType: true,
+      // Needed to draw the logo into the PDF; only read for a single invoice.
+      logoData: true,
     },
   },
 } satisfies Prisma.InvoiceInclude;
@@ -240,18 +245,44 @@ export async function setStatus(
 }
 
 /**
- * The public page's "mark as paid" button. Only an invoice the owner actually
- * sent can be settled this way: a draft is not the client's to pay, and a paid
- * invoice is returned unchanged so the button is safe to press twice.
+ * What the public page's button does now: the client reports that they paid.
+ *
+ * A stranger holding the link can no longer mark an invoice paid, because that
+ * would let anyone write off a real debt. The claim is recorded and the owner
+ * confirms it with `markPaid` from their own session.
  */
-export async function markPaid(publicId: string): Promise<PublicInvoice> {
+export async function claimPaid(publicId: string): Promise<PublicInvoice> {
   const invoice = await findByPublicId(publicId, { publishedOnly: true });
-  if (invoice.status === 'PAID') return invoice;
+  // Paid already, or already claimed: return the invoice unchanged so pressing
+  // the button twice changes nothing.
+  if (invoice.status === 'PAID' || invoice.paymentClaimedAt) return invoice;
 
   return prisma.invoice.update({
     where: { id: invoice.id },
-    data: { status: 'PAID', paidAt: new Date() },
+    data: { paymentClaimedAt: new Date() },
     include: publicInvoiceInclude,
+  });
+}
+
+/** The owner turning a client's claim into a paid invoice. */
+export async function markPaid(userId: string, invoiceId: string): Promise<InvoiceWithClient> {
+  const invoice = await findById(userId, invoiceId);
+  if (invoice.status === 'PAID') throw conflict('This invoice is already paid');
+
+  return prisma.invoice.update({
+    where: { id: invoice.id },
+    data: { status: 'PAID', paidAt: new Date(), paymentClaimedAt: invoice.paymentClaimedAt },
+    include: invoiceInclude,
+  });
+}
+
+/** The owner saying the client's claim was wrong: the invoice stays unpaid. */
+export async function dismissClaim(userId: string, invoiceId: string): Promise<InvoiceWithClient> {
+  const invoice = await findById(userId, invoiceId);
+  return prisma.invoice.update({
+    where: { id: invoice.id },
+    data: { paymentClaimedAt: null },
+    include: invoiceInclude,
   });
 }
 

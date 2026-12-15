@@ -132,7 +132,8 @@ export function createApp(options: AppOptions = {}): express.Express {
     app.use('/register', limiters.register);
     app.use('/api/v1/auth/register', limiters.register);
     app.use('/i', limiters.publicRead);
-    app.post('/i/:publicId/pay', limiters.publicPay);
+    // A public link holder can only file a payment claim; the owner confirms it.
+    app.post('/i/:publicId/claim', limiters.publicPay);
   }
 
   app.get('/health', (_req, res) => {

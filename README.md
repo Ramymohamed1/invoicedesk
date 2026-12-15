@@ -13,16 +13,31 @@ same invoice as a PDF.
 - Status: draft, sent, paid, and overdue applied automatically the day after the due date.
   Only drafts can be edited or deleted, so a sent invoice stays as the client saw it.
 - Public page: `/i/:publicId` shows the invoice with your business details, no login needed,
-  a button to mark it paid, and the PDF download.
+  and the PDF download. The client can press "I have paid this invoice"; that only records a
+  claim, and the invoice becomes paid when you confirm it. A link holder cannot settle an
+  invoice on their own.
+- Settings: edit your business name, phone, invoice email, address, invoice number prefix and
+  tax registration number, upload a logo, choose the invoice document language, and change
+  your password. All of it prints on the invoice and the PDF.
+- Arabic documents: the public page and the PDF can be read in Arabic or English. Arabic is
+  shaped and laid out right to left (see `src/lib/arabic.ts`, `src/lib/bidi.ts`), and the
+  client can switch language on the page.
 - Dashboard: outstanding, paid, overdue and draft totals, plus a status filter and a search box.
 
 ![Public invoice page](docs/public-invoice.png)
 
 ## Demo
 
-Live: https://invoicedesk-demo.onrender.com (swap in your own URL after deploying, the steps
-are in [DEPLOY.md](DEPLOY.md)). Sign in with `demo@invoicedesk.dev` / `demo1234`. The seed
-script creates that account with three clients and three invoices.
+Live: **https://invoicedesk-8ezx.onrender.com** (swap in your own URL after deploying, the
+steps are in [DEPLOY.md](DEPLOY.md)). Sign in with `demo@invoicedesk.dev` / `demo1234`. The
+seed script creates that account with three clients and three invoices.
+
+A sample public invoice, no login needed:
+<https://invoicedesk-8ezx.onrender.com/i/yN2_EMOvbb2g> (English) and
+<https://invoicedesk-8ezx.onrender.com/i/yN2_EMOvbb2g?lang=ar> (Arabic).
+
+The app runs on Render's free plan, so the first request after 15 idle minutes takes about a
+minute to wake the instance.
 
 ## Stack
 

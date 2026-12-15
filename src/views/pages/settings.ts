@@ -133,7 +133,7 @@ export function settingsPage({ user, values, errors = [], notice, error }: Setti
               <input type="hidden" name="logoDataUrl" id="logo-data-url" value="" />
               <p class="hint" style="margin:8px 0 12px">The logo prints at the top of the invoice and the PDF. It is stored with your account, so it survives a redeploy.</p>
               <div class="form-actions">
-                <button class="btn" type="submit" id="logo-submit" disabled>Save logo</button>
+                <button class="btn" type="submit" id="logo-submit">Save logo</button>
                 ${
                   hasLogo
                     ? `<button class="btn btn-secondary" type="submit" form="logo-remove-form">Remove logo</button>`

@@ -191,6 +191,7 @@ export function invoiceDetailPage({ user, invoice, publicUrl, notice, error }: I
   const money = (cents: number) => formatMoney(cents, invoice.currency);
   const isDraft = invoice.status === 'DRAFT';
   const isPaid = invoice.status === 'PAID';
+  const claim = !isPaid && Boolean(invoice.paymentClaimedAt);
 
   const itemRows = invoice.items
     .map(
@@ -207,6 +208,7 @@ export function invoiceDetailPage({ user, invoice, publicUrl, notice, error }: I
   const timeline = [
     { label: 'Created', at: invoice.createdAt, done: true },
     { label: 'Sent to client', at: invoice.sentAt, done: Boolean(invoice.sentAt) },
+    { label: 'Client reported payment', at: invoice.paymentClaimedAt, done: Boolean(invoice.paymentClaimedAt) },
     { label: 'Paid', at: invoice.paidAt, done: Boolean(invoice.paidAt) },
   ]
     .map(
@@ -224,16 +226,33 @@ export function invoiceDetailPage({ user, invoice, publicUrl, notice, error }: I
     <div class="row" style="gap:10px">
       <h1>${escapeHtml(invoice.number)}</h1>
       ${statusBadge(invoice.status)}
+      ${claim ? '<span class="badge badge-claim">Payment reported</span>' : ''}
     </div>
     <p class="sub">${escapeHtml(invoice.client.name)}${invoice.client.company ? ` · ${escapeHtml(invoice.client.company)}` : ''} · ${money(invoice.totalCents)}</p>
   </div>
   <div class="head-actions">
-    <a class="btn btn-secondary" href="/invoices/${escapeHtml(invoice.id)}/pdf">${icon('download')} PDF</a>
+    <a class="btn btn-secondary" href="/invoices/${escapeHtml(invoice.id)}/pdf">${icon('download')} PDF EN</a>
+    <a class="btn btn-secondary" href="/invoices/${escapeHtml(invoice.id)}/pdf?lang=ar">PDF عربي</a>
     ${isDraft ? `<a class="btn btn-secondary" href="/invoices/${escapeHtml(invoice.id)}/edit">Edit draft</a>` : ''}
     ${isDraft ? `<form method="post" action="/invoices/${escapeHtml(invoice.id)}/status"><input type="hidden" name="status" value="SENT" /><button class="btn btn-secondary" type="submit">Mark as sent</button></form>` : ''}
     ${!isPaid ? `<form method="post" action="/invoices/${escapeHtml(invoice.id)}/status"><input type="hidden" name="status" value="PAID" /><button class="btn" type="submit">${icon('check')} Mark as paid</button></form>` : ''}
   </div>
 </div>
+
+${
+  claim
+    ? `<div class="claim-card">
+  <div>
+    <strong>${escapeHtml(invoice.client.name)} says they paid</strong>
+    <p class="small muted">They pressed "I have paid" on the public page on ${formatDate(invoice.paymentClaimedAt!)}. Check your account, then confirm or dismiss it.</p>
+  </div>
+  <div class="row">
+    <form method="post" action="/invoices/${escapeHtml(invoice.id)}/claim/confirm"><button class="btn" type="submit">${icon('check')} Confirm payment</button></form>
+    <form method="post" action="/invoices/${escapeHtml(invoice.id)}/claim/dismiss"><button class="btn btn-secondary" type="submit">Not received</button></form>
+  </div>
+</div>`
+    : ''
+}
 
 <div class="detail-grid">
   <div class="card">
@@ -261,7 +280,7 @@ export function invoiceDetailPage({ user, invoice, publicUrl, notice, error }: I
     <div class="card">
       <div class="card-head"><h2>Share with client</h2></div>
       <div class="card-body">
-        <p class="small muted" style="margin-bottom:10px">Anyone with this link can view the invoice and mark it paid. No login needed.</p>
+        <p class="small muted" style="margin-bottom:10px">Anyone with this link can view the invoice and tell you they have paid. Only you can mark it paid. No login needed.</p>
         <div class="share-box">
           <input type="text" id="public-url" value="${escapeHtml(publicUrl)}" readonly aria-label="Public invoice link" />
           <button class="btn btn-secondary btn-sm" type="button" data-copy-target="public-url">Copy</button>

@@ -9,9 +9,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PublicInvoice } from '../src/models/invoice.model';
+import type { InvoiceLang } from '../src/lib/i18n';
 import { renderInvoicePdf } from '../src/views/pdf/invoice-pdf';
 
 type InvoiceOverrides = {
+  /** Document language; the labels and the reading direction come from it. */
+  lang?: InvoiceLang;
+  /** Draw a logo and a tax registration number, as a configured account would. */
+  branded?: boolean;
   business?: Partial<PublicInvoice['user']>;
   client?: Partial<PublicInvoice['client']>;
   items?: Array<{ description: string; quantity: number; unitPriceCents: number }>;
@@ -74,12 +79,23 @@ function makeInvoice(overrides: InvoiceOverrides = {}): PublicInvoice {
       businessPhone: '+20 100 000 0000',
       businessAddress: '7 El Gomhoria Street, Al Mansurah',
       currency,
+      taxRegistrationNumber: overrides.branded ? '542-123-456' : null,
+      invoiceLanguage: overrides.lang ?? 'en',
+      logoMimeType: overrides.branded ? 'image/png' : null,
+      logoData: overrides.branded ? sampleLogo() : null,
       ...overrides.business,
     },
   } as unknown as PublicInvoice;
 }
 
-const samples: Array<{ file: string; invoice: PublicInvoice }> = [
+/** Optional logo, so the placement can be looked at: SAMPLE_LOGO=/path/to/logo.png */
+function sampleLogo(): string | null {
+  const file = process.env.SAMPLE_LOGO;
+  if (!file || !fs.existsSync(file)) return null;
+  return fs.readFileSync(file).toString('base64');
+}
+
+const samples: Array<{ file: string; lang?: InvoiceLang; invoice: PublicInvoice }> = [
   {
     file: 'english.pdf',
     invoice: makeInvoice({
@@ -90,8 +106,33 @@ const samples: Array<{ file: string; invoice: PublicInvoice }> = [
     }),
   },
   {
-    file: 'arabic.pdf',
+    file: 'english-arabic-document.pdf',
+    lang: 'ar',
     invoice: makeInvoice({
+      lang: 'ar',
+      branded: true,
+      items: [
+        { description: 'Backend development', quantity: 10, unitPriceCents: 5000 },
+        { description: 'Deployment and monitoring setup', quantity: 1, unitPriceCents: 20000 },
+      ],
+    }),
+  },
+  {
+    file: 'english-branded.pdf',
+    invoice: makeInvoice({
+      branded: true,
+      items: [
+        { description: 'Backend development', quantity: 10, unitPriceCents: 5000 },
+        { description: 'Deployment and monitoring setup', quantity: 1, unitPriceCents: 20000 },
+      ],
+    }),
+  },
+  {
+    file: 'arabic.pdf',
+    lang: 'ar',
+    invoice: makeInvoice({
+      lang: 'ar',
+      branded: true,
       currency: 'EGP',
       business: {
         businessName: 'استوديو رامي للتصميم',
@@ -157,7 +198,7 @@ async function main(): Promise<void> {
   fs.mkdirSync(outputDirectory, { recursive: true });
 
   for (const sample of samples) {
-    const pdf = await renderInvoicePdf(sample.invoice);
+    const pdf = await renderInvoicePdf(sample.invoice, { lang: sample.lang ?? sample.invoice.user.invoiceLanguage });
     const file = path.join(outputDirectory, sample.file);
     fs.writeFileSync(file, pdf);
     console.log(`${file}  ${(pdf.length / 1024).toFixed(1)} KB`);

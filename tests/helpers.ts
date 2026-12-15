@@ -29,6 +29,17 @@ export async function registerAccount(overrides: Partial<{ businessName: string;
   return { token: response.body.data.token, user: response.body.data.user, email, password };
 }
 
+/** Signs in through the page form and returns the session cookie header. */
+export async function loginCookie(account: TestAccount): Promise<string> {
+  const response = await request(app)
+    .post('/login')
+    .type('form')
+    .send({ email: account.email, password: account.password })
+    .expect(302);
+
+  return String(response.headers['set-cookie']).split(';')[0]!;
+}
+
 export async function createClient(account: TestAccount, name = 'Acme Ltd'): Promise<{ id: string; name: string }> {
   const response = await request(app)
     .post('/api/v1/clients')

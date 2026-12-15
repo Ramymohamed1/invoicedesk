@@ -14,6 +14,12 @@ export const authUserSelect = {
   businessAddress: true,
   currency: true,
   invoicePrefix: true,
+  taxRegistrationNumber: true,
+  invoiceLanguage: true,
+  nextInvoiceNumber: true,
+  // The image bytes stay in the database; the app only needs to know whether
+  // there is one and what type it is.
+  logoMimeType: true,
 } as const;
 
 export type AuthUser = Prisma.UserGetPayload<{ select: typeof authUserSelect }>;
@@ -69,4 +75,88 @@ export function revokeSessions(userId: string): Promise<{ tokenVersion: number }
 
 export function findById(userId: string): Promise<AuthUser | null> {
   return prisma.user.findUnique({ where: { id: userId }, select: authUserSelect });
+}
+
+/** The business details printed on every invoice, edited on the settings page. */
+export interface ProfileInput {
+  businessName: string;
+  businessEmail?: string | undefined;
+  businessPhone?: string | undefined;
+  businessAddress?: string | undefined;
+  invoicePrefix: string;
+  taxRegistrationNumber?: string | undefined;
+  invoiceLanguage: 'en' | 'ar';
+}
+
+export function updateProfile(userId: string, input: ProfileInput): Promise<AuthUser> {
+  return prisma.user.update({
+    where: { id: userId },
+    data: {
+      businessName: input.businessName,
+      businessEmail: input.businessEmail ?? null,
+      businessPhone: input.businessPhone ?? null,
+      businessAddress: input.businessAddress ?? null,
+      invoicePrefix: input.invoicePrefix,
+      taxRegistrationNumber: input.taxRegistrationNumber ?? null,
+      invoiceLanguage: input.invoiceLanguage,
+    },
+    select: authUserSelect,
+  });
+}
+
+/**
+ * Replaces the password after checking the current one, and returns the new
+ * token version. Bumping it ends every other session; the caller mints a fresh
+ * token for the browser that made the change so it stays signed in.
+ */
+export async function changePassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<number> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+  if (!user) throw unauthorized();
+
+  const valid = await verifyPassword(currentPassword, user.passwordHash);
+  if (!valid) throw unauthorized('Your current password is not correct');
+
+  const passwordHash = await hashPassword(newPassword);
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data: { passwordHash, tokenVersion: { increment: 1 } },
+    select: { tokenVersion: true },
+  });
+
+  return updated.tokenVersion;
+}
+
+export interface StoredLogo {
+  /** Base64 bytes, as stored. */
+  data: string;
+  mimeType: string;
+}
+
+export function setLogo(userId: string, logo: StoredLogo): Promise<unknown> {
+  return prisma.user.update({
+    where: { id: userId },
+    data: { logoData: logo.data, logoMimeType: logo.mimeType },
+    select: { id: true },
+  });
+}
+
+export function clearLogo(userId: string): Promise<unknown> {
+  return prisma.user.update({
+    where: { id: userId },
+    data: { logoData: null, logoMimeType: null },
+    select: { id: true },
+  });
+}
+
+export async function findLogo(userId: string): Promise<StoredLogo | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { logoData: true, logoMimeType: true },
+  });
+  if (!user?.logoData || !user.logoMimeType) return null;
+  return { data: user.logoData, mimeType: user.logoMimeType };
 }

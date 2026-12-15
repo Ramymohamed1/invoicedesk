@@ -39,6 +39,8 @@ const clients = [
 
 interface SeedInvoice {
   clientKey: string;
+  /** A fixed public id keeps the documented sample link stable across re-seeds. */
+  publicId?: string;
   issueInDays: number;
   dueInDays: number;
   status: 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE';
@@ -66,6 +68,10 @@ const invoices: SeedInvoice[] = [
   },
   {
     clientKey: 'cedar',
+    // The sample link used in the README and in the demo notes. It points at a
+    // sent invoice on purpose, so a visitor sees an unpaid invoice and can try
+    // the "I have paid" flow.
+    publicId: 'yN2_EMOvbb2g',
     issueInDays: -18,
     dueInDays: 6,
     status: 'SENT',
@@ -107,6 +113,8 @@ async function main(): Promise<void> {
       businessAddress: '12 El Gomhoreya Street\nMansoura, Egypt',
       currency: 'USD',
       invoicePrefix: 'INV',
+      taxRegistrationNumber: '542-123-456',
+      invoiceLanguage: 'en',
       nextInvoiceNumber: 1,
     },
     create: {
@@ -118,6 +126,8 @@ async function main(): Promise<void> {
       businessAddress: '12 El Gomhoreya Street\nMansoura, Egypt',
       currency: 'USD',
       invoicePrefix: 'INV',
+      taxRegistrationNumber: '542-123-456',
+      invoiceLanguage: 'en',
       nextInvoiceNumber: 1,
     },
   });
@@ -158,7 +168,7 @@ async function main(): Promise<void> {
         userId: user.id,
         clientId,
         number: `INV-${String(sequence).padStart(4, '0')}`,
-        publicId: crypto.randomBytes(9).toString('base64url'),
+        publicId: invoice.publicId ?? crypto.randomBytes(9).toString('base64url'),
         status: invoice.status,
         issueDate,
         dueDate,

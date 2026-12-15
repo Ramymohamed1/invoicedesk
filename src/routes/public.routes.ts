@@ -5,4 +5,5 @@ export const publicRouter = Router();
 
 publicRouter.get('/:publicId', publicInvoice.show);
 publicRouter.get('/:publicId/pdf', publicInvoice.downloadPdf);
-publicRouter.post('/:publicId/pay', publicInvoice.pay);
+publicRouter.get('/:publicId/logo', publicInvoice.logo);
+publicRouter.post('/:publicId/claim', publicInvoice.claim);

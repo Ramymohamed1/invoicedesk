@@ -1,7 +1,7 @@
 import PDFDocument from 'pdfkit';
-import { formatDate } from '../../lib/dates';
 import { formatMoneyPlain } from '../../lib/money';
 import { containsArabic } from '../../lib/arabic';
+import { formatInvoiceDate, invoiceLabels, toInvoiceLang, type InvoiceLang } from '../../lib/i18n';
 import type { PublicInvoice } from '../../models/invoice.model';
 import { drawText, measureTextHeight, registerInvoiceFonts, type TextBox } from './pdf-text';
 
@@ -17,14 +17,21 @@ const ACCENT = '#4F46E5';
 const ACCENT_SOFT = '#EEF2FF';
 const SOFT = '#F9FAFB';
 
-const STATUS_STYLE: Record<string, { label: string; color: string; background: string }> = {
-  DRAFT: { label: 'DRAFT', color: '#475467', background: '#F2F4F7' },
-  SENT: { label: 'SENT', color: '#1D4ED8', background: '#EFF4FF' },
-  PAID: { label: 'PAID', color: '#047857', background: '#ECFDF3' },
-  OVERDUE: { label: 'OVERDUE', color: '#B42318', background: '#FEF3F2' },
+const STATUS_STYLE: Record<string, { color: string; background: string }> = {
+  DRAFT: { color: '#475467', background: '#F2F4F7' },
+  SENT: { color: '#1D4ED8', background: '#EFF4FF' },
+  PAID: { color: '#047857', background: '#ECFDF3' },
+  OVERDUE: { color: '#B42318', background: '#FEF3F2' },
 };
 
-export function renderInvoicePdf(invoice: PublicInvoice): Promise<Buffer> {
+export interface InvoicePdfOptions {
+  /** Document language. Defaults to the language chosen in the business settings. */
+  lang?: InvoiceLang;
+}
+
+export function renderInvoicePdf(invoice: PublicInvoice, options: InvoicePdfOptions = {}): Promise<Buffer> {
+  const lang = toInvoiceLang(options.lang ?? invoice.user.invoiceLanguage);
+
   const doc = new PDFDocument({
     size: 'A4',
     margin: MARGIN,
@@ -43,17 +50,20 @@ export function renderInvoicePdf(invoice: PublicInvoice): Promise<Buffer> {
     doc.on('error', reject);
   });
 
-  drawInvoice(doc, invoice);
+  drawInvoice(doc, invoice, lang);
   doc.end();
 
   return finished;
 }
 
 /**
- * The Arabic face is only registered when the invoice actually contains Arabic,
- * so an English invoice embeds exactly the fonts it always did.
+ * The Arabic face is registered when the document is Arabic or any printed
+ * value is, so an English invoice for an English client embeds exactly the
+ * fonts it always did.
  */
-function needsArabicFonts(invoice: PublicInvoice): boolean {
+function needsArabicFonts(invoice: PublicInvoice, lang: InvoiceLang): boolean {
+  if (lang === 'ar') return true;
+
   const values: Array<string | null | undefined> = [
     invoice.user.businessName,
     invoice.user.businessEmail,
@@ -69,120 +79,272 @@ function needsArabicFonts(invoice: PublicInvoice): boolean {
   return values.some((value) => typeof value === 'string' && containsArabic(value));
 }
 
-function drawInvoice(doc: PDFKit.PDFDocument, invoice: PublicInvoice): void {
-  if (needsArabicFonts(invoice)) registerInvoiceFonts(doc);
+/**
+ * pdfkit can measure an image before drawing it (`openImage` returns the
+ * decoded image with its pixel size), but the bundled type definitions do not
+ * declare it, so this is the one place that reaches for it.
+ */
+function openImage(doc: PDFKit.PDFDocument, buffer: Buffer): { width: number; height: number } {
+  return (doc as unknown as { openImage(data: Buffer): { width: number; height: number } }).openImage(buffer);
+}
 
+interface LogoBox {
+  buffer: Buffer;
+  width: number;
+  height: number;
+}
+
+/** The stored logo, scaled to fit the identity block. Corrupt data is skipped, not fatal. */
+function readLogo(doc: PDFKit.PDFDocument, invoice: PublicInvoice): LogoBox | null {
+  const data = invoice.user.logoData;
+  if (!data) return null;
+
+  try {
+    const buffer = Buffer.from(data, 'base64');
+    const image = openImage(doc, buffer);
+    const scale = Math.min(96 / image.width, 30 / image.height, 1);
+    return { buffer, width: image.width * scale, height: image.height * scale };
+  } catch {
+    return null;
+  }
+}
+
+function drawInvoice(doc: PDFKit.PDFDocument, invoice: PublicInvoice, lang: InvoiceLang): void {
+  if (needsArabicFonts(invoice, lang)) registerInvoiceFonts(doc);
+
+  const L = invoiceLabels(lang);
+  const rtl = L.rtl;
   const money = (cents: number) => formatMoneyPlain(cents, invoice.currency);
+  const date = (value: Date) => formatInvoiceDate(value, lang);
   const business = invoice.user;
-  const status = STATUS_STYLE[invoice.status] ?? STATUS_STYLE.DRAFT!;
+  const statusStyle = STATUS_STYLE[invoice.status] ?? STATUS_STYLE.DRAFT!;
+  const statusLabel = L.status[invoice.status] ?? L.status.DRAFT;
+
+  // Right-to-left documents mirror the columns instead of just translating the
+  // labels, so the page reads the way an Arabic invoice is expected to.
+  const mirror = (x: number, width: number) => (rtl ? PAGE_WIDTH - x - width : x);
+  const identityAlign: 'left' | 'right' = rtl ? 'right' : 'left';
+  const numericAlign: 'left' | 'right' = rtl ? 'left' : 'right';
 
   // Top accent bar
   doc.rect(0, 0, PAGE_WIDTH, 6).fill(ACCENT);
 
-  // Business identity, left
+  // Business identity and logo, on the reading side of the page
+  const identityWidth = 300;
+  const logoGap = 14;
+  const logo = readLogo(doc, invoice);
+  const logoWidth = logo ? logo.width : 0;
+  const textWidth = identityWidth - (logo ? logoWidth + logoGap : 0);
+  const textX = rtl
+    ? PAGE_WIDTH - MARGIN - logoWidth - (logo ? logoGap : 0) - textWidth
+    : MARGIN + logoWidth + (logo ? logoGap : 0);
+
+  if (logo) {
+    const logoX = rtl ? PAGE_WIDTH - MARGIN - logoWidth : MARGIN;
+    doc.image(logo.buffer, logoX, 58, { width: logoWidth, height: logo.height });
+  }
+
   let businessY =
     drawText(doc, business.businessName, {
-      x: MARGIN,
+      x: textX,
       y: 58,
-      width: 280,
-      size: 18,
+      width: textWidth,
+      size: 16,
       weight: 'bold',
       color: INK,
+      align: identityAlign,
     }) + 4;
-  for (const line of [business.businessEmail, business.businessPhone, business.businessAddress]) {
-    if (!line) continue;
+
+  const identityLines = [
+    business.businessEmail,
+    business.businessPhone,
+    business.businessAddress,
+    business.taxRegistrationNumber ? `${L.taxRegistration}: ${business.taxRegistrationNumber}` : null,
+  ].filter((line): line is string => Boolean(line));
+
+  for (const line of identityLines) {
     businessY =
       drawText(doc, line, {
-        x: MARGIN,
+        x: textX,
         y: businessY,
-        width: 270,
+        width: textWidth,
         size: 9,
         color: MUTED,
         lineGap: 1,
+        align: identityAlign,
       }) + 1;
   }
 
-  // Document title, right
-  doc.font('Helvetica-Bold').fontSize(24).fillColor(INK).text('INVOICE', MARGIN, 58, {
+  // Document title, on the opposite side
+  drawText(doc, L.documentTitle, {
+    x: MARGIN,
+    y: 58,
     width: CONTENT_WIDTH,
-    align: 'right',
+    size: 24,
+    weight: 'bold',
+    color: INK,
+    align: rtl ? 'left' : 'right',
+    singleLine: true,
   });
   doc.font('Helvetica').fontSize(10).fillColor(MUTED).text(invoice.number, MARGIN, 88, {
     width: CONTENT_WIDTH,
-    align: 'right',
+    align: rtl ? 'left' : 'right',
   });
 
-  doc.font('Helvetica-Bold').fontSize(8);
-  const pillWidth = doc.widthOfString(status.label) + 22;
-  const pillX = PAGE_WIDTH - MARGIN - pillWidth;
-  doc.roundedRect(pillX, 106, pillWidth, 18, 9).fill(status.background);
-  doc.fillColor(status.color).text(status.label, pillX, 111, {
+  // Status pill. No character spacing: PDFKit spreads it unevenly across the
+  // glyphs, which is what printed "B I L LED TO" instead of "BILLED TO".
+  const statusFont = rtl ? 'InvoiceArabic-Bold' : 'Helvetica-Bold';
+  doc.font(statusFont).fontSize(8);
+  const pillWidth = doc.widthOfString(statusLabel) + 24;
+  const pillX = rtl ? MARGIN : PAGE_WIDTH - MARGIN - pillWidth;
+  doc.roundedRect(pillX, 106, pillWidth, 18, 9).fill(statusStyle.background);
+  drawText(doc, statusLabel, {
+    x: pillX,
+    y: 111,
     width: pillWidth,
+    size: 8,
+    weight: 'bold',
+    color: statusStyle.color,
     align: 'center',
-    characterSpacing: 0.7,
+    singleLine: true,
   });
 
-  doc.moveTo(MARGIN, 148).lineTo(PAGE_WIDTH - MARGIN, 148).lineWidth(1).strokeColor(LINE).stroke();
+  // The identity block can run to four lines, so the rule follows it instead of
+  // sitting at a fixed height where a long address would cross it.
+  const dividerY = Math.max(148, businessY + 10);
+  doc.moveTo(MARGIN, dividerY).lineTo(PAGE_WIDTH - MARGIN, dividerY).lineWidth(1).strokeColor(LINE).stroke();
 
   // Billed to
-  doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED).text('BILLED TO', MARGIN, 168, { characterSpacing: 0.8 });
+  const partyWidth = 250;
+  const partyX = rtl ? PAGE_WIDTH - MARGIN - partyWidth : MARGIN;
+  drawText(doc, L.billedTo, {
+    x: partyX,
+    y: dividerY + 20,
+    width: partyWidth,
+    size: 8,
+    weight: 'bold',
+    color: MUTED,
+    align: identityAlign,
+    singleLine: true,
+  });
+
   let clientY =
     drawText(doc, invoice.client.name, {
-      x: MARGIN,
-      y: 184,
-      width: 250,
+      x: partyX,
+      y: dividerY + 36,
+      width: partyWidth,
       size: 11,
       weight: 'bold',
       color: INK,
+      align: identityAlign,
     }) + 2;
+
   for (const line of [invoice.client.company, invoice.client.email, invoice.client.address]) {
     if (!line) continue;
     clientY =
       drawText(doc, line, {
-        x: MARGIN,
+        x: partyX,
         y: clientY,
-        width: 250,
+        width: partyWidth,
         size: 9,
         color: MUTED,
         lineGap: 1,
+        align: identityAlign,
       }) + 1;
   }
 
-  // Invoice meta, right
-  const metaX = 340;
-  let metaY = 168;
-  const metaRow = (label: string, value: string) => {
-    doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(label, metaX, metaY, { width: 80 });
-    drawText(doc, value, {
-      x: metaX + 80,
-      y: metaY,
-      width: PAGE_WIDTH - MARGIN - metaX - 80,
-      size: 9,
-      color: INK,
-      align: 'right',
-    });
+  // Invoice meta, opposite side
+  const metaWidth = 217.28;
+  const metaX = rtl ? MARGIN : PAGE_WIDTH - MARGIN - metaWidth;
+  const metaLabelWidth = 80;
+  const metaValueWidth = metaWidth - metaLabelWidth;
+  let metaY = dividerY + 20;
+
+  const metaRow = (labelText: string, value: string) => {
+    if (rtl) {
+      drawText(doc, value, {
+        x: metaX,
+        y: metaY,
+        width: metaValueWidth,
+        size: 9,
+        color: INK,
+        align: 'right',
+        singleLine: true,
+      });
+      drawText(doc, labelText, {
+        x: metaX + metaValueWidth,
+        y: metaY,
+        width: metaLabelWidth,
+        size: 9,
+        color: MUTED,
+        align: 'right',
+        singleLine: true,
+      });
+    } else {
+      drawText(doc, labelText, {
+        x: metaX,
+        y: metaY,
+        width: metaLabelWidth,
+        size: 9,
+        color: MUTED,
+        singleLine: true,
+      });
+      drawText(doc, value, {
+        x: metaX + metaLabelWidth,
+        y: metaY,
+        width: metaValueWidth,
+        size: 9,
+        color: INK,
+        align: 'right',
+        singleLine: true,
+      });
+    }
     metaY += 16;
   };
-  metaRow('Issue date', formatDate(invoice.issueDate));
-  metaRow('Due date', formatDate(invoice.dueDate));
-  metaRow('Amount due', money(invoice.totalCents));
+
+  metaRow(L.issueDate, date(invoice.issueDate));
+  metaRow(L.dueDate, date(invoice.dueDate));
+  metaRow(L.amountDue, money(invoice.totalCents));
 
   // Line items table
   let tableY = Math.max(clientY, metaY) + 26;
 
+  const descColumn = { x: mirror(MARGIN + 8, 240), width: 240 };
+  const qtyColumn = { x: mirror(330, 40), width: 40 };
+  const unitColumn = { x: mirror(378, 80), width: 80 };
+  const amountColumn = { x: mirror(458, 81), width: 81 };
+
   const drawTableHeader = (y: number) => {
     doc.rect(MARGIN, y, CONTENT_WIDTH, 22).fill(SOFT);
-    doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED);
-    doc.text('DESCRIPTION', MARGIN + 8, y + 7, { width: 240, characterSpacing: 0.6 });
-    doc.text('QTY', 330, y + 7, { width: 40, align: 'right', characterSpacing: 0.6 });
-    doc.text('UNIT PRICE', 378, y + 7, { width: 80, align: 'right', characterSpacing: 0.6 });
-    doc.text('AMOUNT', 458, y + 7, { width: 81, align: 'right', characterSpacing: 0.6 });
+    const header = (text: string, column: { x: number; width: number }, align: 'left' | 'right') =>
+      drawText(doc, text, {
+        x: column.x,
+        y: y + 7,
+        width: column.width,
+        size: 8,
+        weight: 'bold',
+        color: MUTED,
+        align,
+        singleLine: true,
+      });
+
+    header(L.description, descColumn, identityAlign);
+    header(L.qty, qtyColumn, numericAlign);
+    header(L.unitPrice, unitColumn, numericAlign);
+    header(L.amount, amountColumn, numericAlign);
   };
 
   drawTableHeader(tableY);
   let rowY = tableY + 22;
 
-  const descriptionBox: TextBox = { x: MARGIN + 8, y: 0, width: 240, size: 9.5, color: INK };
+  const descriptionBox: TextBox = {
+    x: descColumn.x,
+    y: 0,
+    width: descColumn.width,
+    size: 9.5,
+    color: INK,
+    align: identityAlign,
+  };
 
   for (const item of invoice.items) {
     const descriptionHeight = measureTextHeight(doc, item.description, descriptionBox);
@@ -196,53 +358,172 @@ function drawInvoice(doc: PDFKit.PDFDocument, invoice: PublicInvoice): void {
     }
 
     drawText(doc, item.description, { ...descriptionBox, y: rowY + 9 });
-    doc.font('Helvetica').fontSize(9.5).fillColor(INK);
-    doc.text(Number(item.quantity).toString(), 330, rowY + 9, { width: 40, align: 'right' });
-    doc.text(money(item.unitPriceCents), 378, rowY + 9, { width: 80, align: 'right' });
-    doc.font('Helvetica-Bold').text(money(item.amountCents), 458, rowY + 9, { width: 81, align: 'right' });
+    drawText(doc, Number(item.quantity).toString(), {
+      x: qtyColumn.x,
+      y: rowY + 9,
+      width: qtyColumn.width,
+      size: 9.5,
+      color: INK,
+      align: numericAlign,
+      singleLine: true,
+    });
+    drawText(doc, money(item.unitPriceCents), {
+      x: unitColumn.x,
+      y: rowY + 9,
+      width: unitColumn.width,
+      size: 9.5,
+      color: INK,
+      align: numericAlign,
+      singleLine: true,
+    });
+    drawText(doc, money(item.amountCents), {
+      x: amountColumn.x,
+      y: rowY + 9,
+      width: amountColumn.width,
+      size: 9.5,
+      weight: 'bold',
+      color: INK,
+      align: numericAlign,
+      singleLine: true,
+    });
 
     rowY += rowHeight;
     doc.moveTo(MARGIN, rowY).lineTo(PAGE_WIDTH - MARGIN, rowY).lineWidth(0.5).strokeColor(LINE).stroke();
   }
 
-  // Totals
+  // Totals, on the reading side under the table
+  const totalsWidth = 217.28;
+  const totalsX = rtl ? MARGIN : PAGE_WIDTH - MARGIN - totalsWidth;
+  const totalLabelWidth = 120;
+  const totalValueWidth = totalsWidth - totalLabelWidth;
   let totalsY = rowY + 18;
-  const totalRow = (label: string, value: string) => {
-    doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(label, 330, totalsY, { width: 120 });
-    doc.font('Helvetica').fontSize(9.5).fillColor(INK).text(value, 450, totalsY, { width: 89, align: 'right' });
+
+  const totalRow = (labelText: string, value: string) => {
+    if (rtl) {
+      drawText(doc, value, {
+        x: totalsX,
+        y: totalsY,
+        width: totalValueWidth,
+        size: 9.5,
+        color: INK,
+        align: 'right',
+        singleLine: true,
+      });
+      drawText(doc, labelText, {
+        x: totalsX + totalValueWidth,
+        y: totalsY,
+        width: totalLabelWidth,
+        size: 9,
+        color: MUTED,
+        align: 'right',
+        singleLine: true,
+      });
+    } else {
+      drawText(doc, labelText, {
+        x: totalsX,
+        y: totalsY,
+        width: totalLabelWidth,
+        size: 9,
+        color: MUTED,
+        singleLine: true,
+      });
+      drawText(doc, value, {
+        x: totalsX + totalLabelWidth,
+        y: totalsY,
+        width: totalValueWidth,
+        size: 9.5,
+        color: INK,
+        align: 'right',
+        singleLine: true,
+      });
+    }
     totalsY += 17;
   };
 
-  totalRow('Subtotal', money(invoice.subtotalCents));
-  totalRow(`Tax (${Number(invoice.taxRate).toFixed(2).replace(/\.00$/, '')}%)`, money(invoice.taxCents));
+  totalRow(L.subtotal, money(invoice.subtotalCents));
+  totalRow(`${L.tax} (${Number(invoice.taxRate).toFixed(2).replace(/\.00$/, '')}%)`, money(invoice.taxCents));
 
   totalsY += 6;
-  doc.roundedRect(330, totalsY, 217.28, 36, 6).fill(ACCENT_SOFT);
-  doc.font('Helvetica-Bold').fontSize(9).fillColor('#3538CD').text('TOTAL', 346, totalsY + 14, { characterSpacing: 0.8 });
-  doc.font('Helvetica-Bold').fontSize(13).fillColor(INK).text(money(invoice.totalCents), 330, totalsY + 11, {
-    width: 203,
-    align: 'right',
-  });
+  doc.roundedRect(totalsX, totalsY, totalsWidth, 36, 6).fill(ACCENT_SOFT);
+  if (rtl) {
+    drawText(doc, money(invoice.totalCents), {
+      x: totalsX + 16,
+      y: totalsY + 11,
+      width: 100,
+      size: 13,
+      weight: 'bold',
+      color: INK,
+      align: 'left',
+      singleLine: true,
+    });
+    drawText(doc, L.total, {
+      x: totalsX + totalsWidth - 16 - 100,
+      y: totalsY + 14,
+      width: 100,
+      size: 9,
+      weight: 'bold',
+      color: '#3538CD',
+      align: 'right',
+      singleLine: true,
+    });
+  } else {
+    drawText(doc, L.total, {
+      x: totalsX + 16,
+      y: totalsY + 14,
+      width: 100,
+      size: 9,
+      weight: 'bold',
+      color: '#3538CD',
+      singleLine: true,
+    });
+    drawText(doc, money(invoice.totalCents), {
+      x: totalsX + totalsWidth - 16 - 100,
+      y: totalsY + 11,
+      width: 100,
+      size: 13,
+      weight: 'bold',
+      color: INK,
+      align: 'right',
+      singleLine: true,
+    });
+  }
   totalsY += 36;
 
   if (invoice.status !== 'PAID') {
-    doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(`Payment due by ${formatDate(invoice.dueDate)}`, 330, totalsY + 10, {
-      width: 217,
+    drawText(doc, `${L.paymentDueBy} ${date(invoice.dueDate)}`, {
+      x: totalsX,
+      y: totalsY + 10,
+      width: totalsWidth,
+      size: 9,
+      color: MUTED,
       align: 'right',
+      singleLine: true,
     });
     totalsY += 26;
   }
 
-  // Notes
+  // Notes, on the opposite side so the two columns never collide
   if (invoice.notes) {
-    doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED).text('NOTES', MARGIN, rowY + 18, { characterSpacing: 0.8 });
+    const notesWidth = 250;
+    const notesX = rtl ? PAGE_WIDTH - MARGIN - notesWidth : MARGIN;
+    drawText(doc, L.notes, {
+      x: notesX,
+      y: rowY + 18,
+      width: notesWidth,
+      size: 8,
+      weight: 'bold',
+      color: MUTED,
+      align: identityAlign,
+      singleLine: true,
+    });
     drawText(doc, invoice.notes, {
-      x: MARGIN,
+      x: notesX,
       y: rowY + 34,
-      width: 250,
+      width: notesWidth,
       size: 9,
       color: INK,
       lineGap: 2,
+      align: identityAlign,
     });
   }
 
@@ -251,7 +532,7 @@ function drawInvoice(doc: PDFKit.PDFDocument, invoice: PublicInvoice): void {
   const footerY = PAGE_HEIGHT - 86;
   if (Math.max(totalsY, rowY + 110) < footerY) {
     doc.moveTo(MARGIN, footerY).lineTo(PAGE_WIDTH - MARGIN, footerY).lineWidth(0.5).strokeColor(LINE).stroke();
-    drawText(doc, `${business.businessName}  ·  Invoice ${invoice.number}  ·  ${money(invoice.totalCents)}`, {
+    drawText(doc, `${business.businessName}  ·  ${L.documentTitle} ${invoice.number}  ·  ${money(invoice.totalCents)}`, {
       x: MARGIN,
       y: footerY + 12,
       width: CONTENT_WIDTH,

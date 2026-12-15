@@ -4,6 +4,7 @@ import * as clients from '../controllers/pages/client.controller';
 import * as dashboard from '../controllers/pages/dashboard.controller';
 import * as home from '../controllers/pages/home.controller';
 import * as invoices from '../controllers/pages/invoice.controller';
+import * as settings from '../controllers/pages/settings.controller';
 import { requirePageAuth } from '../middleware/auth';
 
 export const pageRouter = Router();
@@ -17,6 +18,13 @@ pageRouter.post('/register', auth.register);
 pageRouter.post('/logout', auth.logout);
 
 pageRouter.get('/dashboard', requirePageAuth, dashboard.show);
+
+pageRouter.get('/settings', requirePageAuth, settings.show);
+pageRouter.post('/settings', requirePageAuth, settings.update);
+pageRouter.get('/settings/logo', requirePageAuth, settings.serveLogo);
+pageRouter.post('/settings/logo', requirePageAuth, settings.uploadLogo);
+pageRouter.post('/settings/logo/remove', requirePageAuth, settings.removeLogo);
+pageRouter.post('/settings/password', requirePageAuth, settings.changePassword);
 
 pageRouter.get('/clients', requirePageAuth, clients.index);
 pageRouter.get('/clients/new', requirePageAuth, clients.createForm);
@@ -32,5 +40,7 @@ pageRouter.get('/invoices/:id', requirePageAuth, invoices.show);
 pageRouter.get('/invoices/:id/edit', requirePageAuth, invoices.editForm);
 pageRouter.post('/invoices/:id', requirePageAuth, invoices.update);
 pageRouter.post('/invoices/:id/status', requirePageAuth, invoices.setStatus);
+pageRouter.post('/invoices/:id/claim/confirm', requirePageAuth, invoices.confirmPayment);
+pageRouter.post('/invoices/:id/claim/dismiss', requirePageAuth, invoices.dismissClaim);
 pageRouter.post('/invoices/:id/delete', requirePageAuth, invoices.destroy);
 pageRouter.get('/invoices/:id/pdf', requirePageAuth, invoices.downloadPdf);

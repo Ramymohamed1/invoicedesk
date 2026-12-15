@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { app, createClient, registerAccount, resetDatabase, sampleInvoice, type TestAccount } from './helpers';
+import {
+  app,
+  createClient,
+  loginCookie,
+  registerAccount,
+  resetDatabase,
+  sampleInvoice,
+  type TestAccount,
+} from './helpers';
 
 const binaryParser = (res: NodeJS.ReadableStream, callback: (error: Error | null, body: Buffer) => void) => {
   const chunks: Buffer[] = [];
@@ -43,7 +51,7 @@ describe('public invoice route', () => {
     expect(response.text).toContain('Northwind Trading');
     expect(response.text).toContain('$770.00');
     expect(response.text).toContain('Download PDF');
-    expect(response.text).toContain('Mark as paid');
+    expect(response.text).toContain('I have paid this invoice');
   });
 
   it('returns 404 for an unknown public id', async () => {
@@ -64,34 +72,102 @@ describe('public invoice route', () => {
     expect(body.length).toBeGreaterThan(1000);
   });
 
-  it('marks the invoice as paid from the public page', async () => {
-    await request(app).post(`/i/${publicId}/pay`).expect(302);
+  it('records a payment claim without marking the invoice paid', async () => {
+    await request(app).post(`/i/${publicId}/claim`).expect(302);
 
     const page = await request(app).get(`/i/${publicId}`).expect(200);
-    expect(page.text).toContain('Paid');
+    expect(page.text).toContain('Waiting for the business to confirm');
+    // The claim is a message to the owner, not a settlement: the button is gone
+    // and the invoice is still unpaid.
+    expect(page.text).not.toContain('I have paid this invoice');
 
     const invoice = await request(app)
       .get(`/api/v1/invoices/${invoiceId}`)
       .set('Authorization', `Bearer ${account.token}`)
       .expect(200);
-    expect(invoice.body.data.status).toBe('PAID');
-    expect(invoice.body.data.paidAt).not.toBeNull();
+    expect(invoice.body.data.status).toBe('SENT');
+    expect(invoice.body.data.paidAt).toBeNull();
+    expect(invoice.body.data.paymentClaimedAt).not.toBeNull();
   });
 
-  it('keeps a second "mark as paid" press harmless', async () => {
-    await request(app).post(`/i/${publicId}/pay`).expect(302);
+  it('keeps a second claim harmless', async () => {
+    await request(app).post(`/i/${publicId}/claim`).expect(302);
     const first = await request(app)
       .get(`/api/v1/invoices/${invoiceId}`)
       .set('Authorization', `Bearer ${account.token}`)
       .expect(200);
 
-    await request(app).post(`/i/${publicId}/pay`).expect(302);
+    await request(app).post(`/i/${publicId}/claim`).expect(302);
     const second = await request(app)
       .get(`/api/v1/invoices/${invoiceId}`)
       .set('Authorization', `Bearer ${account.token}`)
       .expect(200);
 
-    expect(second.body.data.paidAt).toBe(first.body.data.paidAt);
+    expect(second.body.data.paymentClaimedAt).toBe(first.body.data.paymentClaimedAt);
+    expect(second.body.data.status).toBe('SENT');
+  });
+
+  it('only the owner can turn a claim into a paid invoice', async () => {
+    await request(app).post(`/i/${publicId}/claim`).expect(302);
+
+    // A stranger cannot confirm it: the confirm route needs the owner's session.
+    await request(app).post(`/invoices/${invoiceId}/claim/confirm`).expect(302);
+    const stillSent = await request(app)
+      .get(`/api/v1/invoices/${invoiceId}`)
+      .set('Authorization', `Bearer ${account.token}`)
+      .expect(200);
+    expect(stillSent.body.data.status).toBe('SENT');
+
+    const cookie = await loginCookie(account);
+    const detail = await request(app).get(`/invoices/${invoiceId}`).set('Cookie', cookie).expect(200);
+    expect(detail.text).toContain('says they paid');
+
+    await request(app).post(`/invoices/${invoiceId}/claim/confirm`).set('Cookie', cookie).expect(302);
+
+    const paid = await request(app)
+      .get(`/api/v1/invoices/${invoiceId}`)
+      .set('Authorization', `Bearer ${account.token}`)
+      .expect(200);
+    expect(paid.body.data.status).toBe('PAID');
+    expect(paid.body.data.paidAt).not.toBeNull();
+  });
+
+  it('lets the owner dismiss a claim it did not receive', async () => {
+    await request(app).post(`/i/${publicId}/claim`).expect(302);
+    const cookie = await loginCookie(account);
+    await request(app).post(`/invoices/${invoiceId}/claim/dismiss`).set('Cookie', cookie).expect(302);
+
+    const invoice = await request(app)
+      .get(`/api/v1/invoices/${invoiceId}`)
+      .set('Authorization', `Bearer ${account.token}`)
+      .expect(200);
+    expect(invoice.body.data.paymentClaimedAt).toBeNull();
+    expect(invoice.body.data.status).toBe('SENT');
+  });
+
+  it('prints the document in Arabic when asked, and keeps English working', async () => {
+    const english = await request(app).get(`/i/${publicId}`).expect(200);
+    expect(english.text).toContain('BILLED TO');
+    expect(english.text).toContain('dir="ltr"');
+
+    const arabic = await request(app).get(`/i/${publicId}?lang=ar`).expect(200);
+    expect(arabic.text).toContain('dir="rtl"');
+    expect(arabic.text).toContain('فاتورة إلى');
+    expect(arabic.text).toContain('تاريخ الإصدار');
+    expect(arabic.text).toContain('الإجمالي');
+    expect(arabic.text).toContain('?lang=en');
+  });
+
+  it('serves the PDF in both languages', async () => {
+    for (const lang of ['en', 'ar']) {
+      const response = await request(app)
+        .get(`/i/${publicId}/pdf?lang=${lang}`)
+        .buffer(true)
+        .parse(binaryParser)
+        .expect(200);
+      expect(response.headers['content-type']).toContain('application/pdf');
+      expect((response.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    }
   });
 
   it('does not leak one invoice to another account public id', async () => {
@@ -144,7 +220,7 @@ describe('public invoice route security', () => {
 
     await request(app).get(`/i/${draft.publicId}`).expect(404);
     await request(app).get(`/i/${draft.publicId}/pdf`).expect(404);
-    await request(app).post(`/i/${draft.publicId}/pay`).expect(404);
+    await request(app).post(`/i/${draft.publicId}/claim`).expect(404);
 
     const after = await request(app).get(`/api/v1/invoices/${draft.id}`).set(auth()).expect(200);
     expect(after.body.data.status).toBe('DRAFT');

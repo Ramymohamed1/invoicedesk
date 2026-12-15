@@ -1,0 +1,99 @@
+// Prisma schema for InvoiceDesk.
+// Money is stored in integer cents so totals never drift through float rounding.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  OVERDUE
+}
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  passwordHash      String
+  businessName      String
+  businessEmail     String?
+  businessPhone     String?
+  businessAddress   String?
+  currency          String    @default("USD")
+  invoicePrefix     String    @default("INV")
+  nextInvoiceNumber Int       @default(1)
+  // Bumped on sign out so every token issued before it stops working.
+  tokenVersion      Int       @default(0)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  clients           Client[]
+  invoices          Invoice[]
+
+  @@map("users")
+}
+
+model Client {
+  id        String    @id @default(cuid())
+  userId    String
+  name      String
+  company   String?
+  email     String?
+  address   String?
+  notes     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invoices  Invoice[]
+
+  @@index([userId])
+  @@map("clients")
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  userId        String
+  clientId      String
+  number        String
+  publicId      String        @unique
+  status        InvoiceStatus @default(DRAFT)
+  issueDate     DateTime      @db.Date
+  dueDate       DateTime      @db.Date
+  currency      String        @default("USD")
+  taxRate       Decimal       @default(0) @db.Decimal(5, 2)
+  subtotalCents Int
+  taxCents      Int
+  totalCents    Int
+  notes         String?
+  sentAt        DateTime?
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id])
+  items         InvoiceItem[]
+
+  @@unique([userId, number])
+  @@index([userId, status])
+  @@index([userId, dueDate])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id             String  @id @default(cuid())
+  invoiceId      String
+  description    String
+  quantity       Decimal @db.Decimal(10, 2)
+  unitPriceCents Int
+  amountCents    Int
+  position       Int     @default(0)
+  invoice        Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}

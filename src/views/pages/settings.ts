@@ -131,7 +131,7 @@ export function settingsPage({ user, values, errors = [], notice, error }: Setti
             <form method="post" action="/settings/logo" enctype="application/x-www-form-urlencoded" id="logo-form">
               <input type="file" id="logo-file" accept="image/png,image/jpeg,image/webp" data-logo-input />
               <input type="hidden" name="logoDataUrl" id="logo-data-url" value="" />
-              <p class="hint" style="margin:8px 0 12px">The logo prints at the top of the invoice and the PDF. It is stored with your account, so it survives a redeploy.</p>
+              <p class="hint" style="margin:8px 0 12px">The logo prints at the top of the invoice and the PDF. It is stored with your account, so it survives a redeploy. Choosing a file needs JavaScript enabled in the browser.</p>
               <div class="form-actions">
                 <button class="btn" type="submit" id="logo-submit">Save logo</button>
                 ${

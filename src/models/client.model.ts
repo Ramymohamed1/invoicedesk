@@ -68,12 +68,30 @@ export async function update(userId: string, clientId: string, input: ClientInpu
 }
 
 export async function remove(userId: string, clientId: string) {
-  await findById(userId, clientId);
-  const invoiceCount = await prisma.invoice.count({ where: { clientId } });
-  if (invoiceCount > 0) {
-    throw conflict(
-      `This client has ${invoiceCount} invoice${invoiceCount === 1 ? '' : 's'} and cannot be deleted. Delete the invoices first.`,
-    );
-  }
-  await prisma.client.delete({ where: { id: clientId } });
+  await prisma.$transaction(async (tx) => {
+    const client = await tx.client.findFirst({ where: { id: clientId, userId }, select: { id: true } });
+    if (!client) throw notFound('Client not found');
+
+    const invoiceCount = await tx.invoice.count({ where: { clientId } });
+    if (invoiceCount > 0) throw conflict(hasInvoicesMessage(invoiceCount));
+
+    try {
+      await tx.client.delete({ where: { id: clientId } });
+    } catch (error) {
+      // An invoice created while this ran keeps the client alive: the foreign
+      // key refuses the delete, and the visitor gets the same answer as above
+      // instead of a 500.
+      if (isForeignKeyViolation(error)) throw conflict(hasInvoicesMessage(1));
+      throw error;
+    }
+  });
+}
+
+function hasInvoicesMessage(count: number): string {
+  return `This client has ${count} invoice${count === 1 ? '' : 's'} and cannot be deleted. Delete the invoices first.`;
+}
+
+/** Prisma reports a broken foreign key as P2003. */
+function isForeignKeyViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: string }).code === 'P2003';
 }

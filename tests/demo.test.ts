@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app';
+import { revokeShowcaseSessions } from '../src/lib/demo-workspace';
 import { prisma, resetDatabase } from './helpers';
 
 /** The demo behaviour only exists on an app built in demo mode. */
@@ -123,6 +124,23 @@ describe('demo mode', () => {
       .expect(403);
 
     await request(demoApp).get('/login').expect(302).expect('location', '/');
+  });
+
+  it('retires sessions held for the showcase account', async () => {
+    const showcase = await prisma.user.create({
+      data: { email: 'demo@invoicedesk.dev', passwordHash: 'not-a-real-hash', businessName: 'Showcase' },
+      select: { id: true, tokenVersion: true },
+    });
+    const cookie = await startWorkspace();
+    const guestId = await userIdOf(cookie);
+
+    await revokeShowcaseSessions();
+
+    const showcaseAfter = await prisma.user.findUniqueOrThrow({ where: { id: showcase.id } });
+    expect(showcaseAfter.tokenVersion).toBe(showcase.tokenVersion + 1);
+
+    const guestAfter = await prisma.user.findUniqueOrThrow({ where: { id: guestId } });
+    expect(guestAfter.tokenVersion).toBe(0);
   });
 
   it('turns a deep link into a workspace', async () => {

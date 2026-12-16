@@ -26,6 +26,9 @@ import { prisma } from '../models/prisma';
  */
 const UNUSABLE_PASSWORD_HASH = bcrypt.hashSync(crypto.randomBytes(32).toString('base64url'), 10);
 
+/** The account `npm run db:seed` creates; it owns the documented sample link. */
+const SHOWCASE_EMAIL = 'demo@invoicedesk.dev';
+
 /** The business the sample invoices belong to. */
 const DEMO_BUSINESS = {
   businessName: 'Ramy Mohamed Studio',
@@ -232,6 +235,10 @@ export async function createGuestTenant(): Promise<GuestSession> {
 export async function resetTenant(userId: string, options: SeedOptions = {}): Promise<void> {
   await prisma.$transaction(
     async (tx) => {
+      // One reset per workspace at a time: two tabs pressing the button together
+      // would otherwise both rewrite the same rows and collide on the numbers.
+      await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+
       // Line items cascade from the invoice row.
       await tx.invoice.deleteMany({ where: { userId } });
       await tx.client.deleteMany({ where: { userId } });
@@ -239,6 +246,21 @@ export async function resetTenant(userId: string, options: SeedOptions = {}): Pr
     },
     { timeout: 20_000 },
   );
+}
+
+/**
+ * Ends every session that was issued for the showcase account while sign-in was
+ * still open. The sample credentials are in the README, so a cookie handed out
+ * back then could still delete the invoice the portfolio page links to. Bumping
+ * the token version retires all of them at once.
+ */
+export async function revokeShowcaseSessions(): Promise<number> {
+  const result = await prisma.user.updateMany({
+    where: { email: SHOWCASE_EMAIL },
+    data: { tokenVersion: { increment: 1 } },
+  });
+
+  return result.count;
 }
 
 /** Deletes guest workspaces older than maxAgeDays. Returns how many went. */

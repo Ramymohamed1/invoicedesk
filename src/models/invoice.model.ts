@@ -196,6 +196,16 @@ export async function update(
   );
 
   return prisma.$transaction(async (tx) => {
+    // Take the row for the rest of the transaction, conditional on it still
+    // being a draft. Two edits at once then run one after the other instead of
+    // interleaving their deletes and inserts, which would leave the invoice
+    // holding both sets of line items.
+    const locked = await tx.invoice.updateMany({
+      where: { id: invoice.id, userId, status: 'DRAFT' },
+      data: { updatedAt: new Date() },
+    });
+    if (locked.count === 0) throw conflict('Only draft invoices can be edited');
+
     await tx.invoiceItem.deleteMany({ where: { invoiceId: invoice.id } });
     return tx.invoice.update({
       where: { id: invoice.id },
@@ -241,7 +251,18 @@ export async function setStatus(
       ? { status: 'SENT' as InvoiceStatus, sentAt: invoice.sentAt ?? new Date() }
       : { status: 'PAID' as InvoiceStatus, paidAt: new Date() };
 
-  return prisma.invoice.update({ where: { id: invoice.id }, data, include: invoiceInclude });
+  // The status is part of the write, not only of the check above: a request
+  // that raced this one cannot send a deleted invoice or reopen a paid one.
+  const guard = target === 'SENT' ? { status: 'DRAFT' as const } : { status: { not: 'PAID' as const } };
+  const changed = await prisma.invoice.updateMany({ where: { id: invoice.id, userId, ...guard }, data });
+
+  if (changed.count === 0) {
+    throw conflict(
+      target === 'SENT' ? 'Only a draft invoice can be marked as sent' : 'This invoice is already paid',
+    );
+  }
+
+  return findById(userId, invoice.id);
 }
 
 /**
@@ -269,11 +290,15 @@ export async function markPaid(userId: string, invoiceId: string): Promise<Invoi
   const invoice = await findById(userId, invoiceId);
   if (invoice.status === 'PAID') throw conflict('This invoice is already paid');
 
-  return prisma.invoice.update({
-    where: { id: invoice.id },
-    data: { status: 'PAID', paidAt: new Date(), paymentClaimedAt: invoice.paymentClaimedAt },
-    include: invoiceInclude,
+  // Confirming twice at once must not write two paid timestamps over each
+  // other, so the "still unpaid" test is part of the update itself.
+  const changed = await prisma.invoice.updateMany({
+    where: { id: invoice.id, userId, status: { not: 'PAID' } },
+    data: { status: 'PAID', paidAt: new Date() },
   });
+  if (changed.count === 0) throw conflict('This invoice is already paid');
+
+  return findById(userId, invoice.id);
 }
 
 /** The owner saying the client's claim was wrong: the invoice stays unpaid. */
@@ -291,5 +316,11 @@ export async function remove(userId: string, invoiceId: string): Promise<void> {
   if (invoice.status !== 'DRAFT') {
     throw conflict('Only draft invoices can be deleted. Sent invoices stay on record.');
   }
-  await prisma.invoice.delete({ where: { id: invoice.id } });
+
+  // Deleting on the status rather than after checking it: an invoice sent in the
+  // meantime is no longer a draft and the delete simply matches nothing.
+  const deleted = await prisma.invoice.deleteMany({ where: { id: invoice.id, userId, status: 'DRAFT' } });
+  if (deleted.count === 0) {
+    throw conflict('Only draft invoices can be deleted. Sent invoices stay on record.');
+  }
 }

@@ -29,8 +29,21 @@ same invoice as a PDF.
 ## Demo
 
 Live: **https://invoicedesk-8ezx.onrender.com** (swap in your own URL after deploying, the
-steps are in [DEPLOY.md](DEPLOY.md)). Sign in with `demo@invoicedesk.dev` / `demo1234`. The
-seed script creates that account with three clients and three invoices.
+steps are in [DEPLOY.md](DEPLOY.md)). Open it and you are already inside a workspace: no
+account, no sign-in.
+
+In production the app runs in demo mode. The first page load creates a guest workspace,
+fills it with three clients and three invoices, and puts a session cookie in the browser.
+Each visitor gets their own rows, so two people using the demo at the same time never see
+each other's invoices, and the **Reset demo data** button in the banner rebuilds only that
+visitor's workspace. Guest workspaces nobody came back to are deleted after seven days.
+
+`npm run db:seed` creates a separate showcase account (`demo@invoicedesk.dev` /
+`demo1234`) with the same sample data. It owns the public invoice linked below, and a demo
+visitor can never reach it: password sign-in is closed while demo mode is on.
+
+Set `DEMO_MODE=false` to run InvoiceDesk as an ordinary app with real accounts. That is also
+the default outside production, so `npm run dev` behaves as it always did.
 
 A sample public invoice, no login needed:
 <https://invoicedesk-8ezx.onrender.com/i/yN2_EMOvbb2g> (English) and

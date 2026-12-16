@@ -51,6 +51,10 @@ Do not set `PORT`; Render provides it and the app reads `process.env.PORT`.
 
 ## 3. Things worth knowing
 
+- **Demo mode.** A production deploy is a public demo by default: each visitor gets a guest
+  workspace with sample data and a reset button, and sign-in is closed, so the seeded
+  showcase account stays out of reach. Set `DEMO_MODE=false` to run it as a normal app with
+  real accounts. Nothing else changes: the same build and start commands work either way.
 - **Cold starts.** The free service sleeps after 15 idle minutes. The first request
   afterwards takes about a minute. Put a note next to the demo link so a visitor does
   not think the app is broken, or keep it warm with a free uptime pinger.

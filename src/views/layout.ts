@@ -1,3 +1,4 @@
+import { isGuestEmail } from '../lib/demo';
 import type { AuthUser } from '../models/user.model';
 
 const ESCAPES: Record<string, string> = {
@@ -46,6 +47,19 @@ export function banner(options: { notice?: string | null; error?: string | null 
   return parts.join('');
 }
 
+/**
+ * Shown above every page of a demo workspace, so a visitor knows the data is
+ * theirs alone and can put it back the way it was.
+ */
+function demoBar(): string {
+  return `<div class="demo-bar">
+  <p><strong>Demo workspace.</strong> This one is yours alone: create, edit and delete anything, and no other visitor can see it.</p>
+  <form method="post" action="/demo/reset">
+    <button type="submit" class="btn btn-secondary btn-sm">Reset demo data</button>
+  </form>
+</div>`;
+}
+
 function head(title: string, extraClass = ''): string {
   return `<!doctype html>
 <html lang="en">
@@ -70,6 +84,9 @@ export interface LayoutOptions {
 
 export function layout({ title, user, active, content, notice, error }: LayoutOptions): string {
   const initials = user.businessName.trim().slice(0, 1).toUpperCase() || 'I';
+  // A demo visitor works in a workspace that was made for them; the address on
+  // it is generated, so it is shown as what it is rather than as an email.
+  const guest = isGuestEmail(user.email);
   const navLink = (key: LayoutOptions['active'], href: string, iconName: string, label: string) =>
     `<a class="nav-link${active === key ? ' active' : ''}" href="${href}">${icon(iconName)} ${label}</a>`;
 
@@ -92,16 +109,21 @@ export function layout({ title, user, active, content, notice, error }: LayoutOp
         <span class="avatar">${escapeHtml(initials)}</span>
         <div class="account-text">
           <strong>${escapeHtml(user.businessName)}</strong>
-          <span>${escapeHtml(user.email)}</span>
+          <span>${guest ? 'Demo workspace' : escapeHtml(user.email)}</span>
         </div>
       </div>
-      <form method="post" action="/logout">
+      ${
+        guest
+          ? ''
+          : `<form method="post" action="/logout">
         <button type="submit" class="link">Sign out</button>
-      </form>
+      </form>`
+      }
     </div>
   </aside>
   <main class="main">
     <div class="container">
+      ${guest ? demoBar() : ''}
       ${banner({ notice, error })}
       ${content}
     </div>

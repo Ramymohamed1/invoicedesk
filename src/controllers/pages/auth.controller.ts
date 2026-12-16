@@ -8,15 +8,29 @@ import { loginSchema, registerSchema } from '../../validation/auth.schema';
 import { loginPage, registerPage } from '../../views/pages/auth';
 import { redirectWith, safeNext, text } from './page-helpers';
 
+/** A demo has no accounts: the landing page hands out a workspace instead. */
+function isDemo(req: Request): boolean {
+  return req.app.locals.demoMode === true;
+}
+
 export function showLogin(req: Request, res: Response): void {
   if (req.user) {
     res.redirect('/dashboard');
+    return;
+  }
+  if (isDemo(req)) {
+    res.redirect('/');
     return;
   }
   res.send(loginPage({ next: text(req.query.next) }));
 }
 
 export async function login(req: Request, res: Response): Promise<void> {
+  if (isDemo(req)) {
+    res.redirect('/');
+    return;
+  }
+
   const email = text(req.body.email);
   const next = safeNext(text(req.body.next));
   const parsed = loginSchema.safeParse({ email, password: text(req.body.password) });
@@ -44,10 +58,19 @@ export function showRegister(req: Request, res: Response): void {
     res.redirect('/dashboard');
     return;
   }
+  if (isDemo(req)) {
+    res.redirect('/');
+    return;
+  }
   res.send(registerPage({}));
 }
 
 export async function register(req: Request, res: Response): Promise<void> {
+  if (isDemo(req)) {
+    res.redirect('/');
+    return;
+  }
+
   const parsed = registerSchema.safeParse(req.body);
 
   if (!parsed.success) {

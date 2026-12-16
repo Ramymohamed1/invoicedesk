@@ -55,6 +55,23 @@ export function createRateLimiters() {
       limit: 60,
       message: { error: { message: 'Too many requests. Slow down and try again shortly.' } },
     }),
+    // Starting a demo workspace writes a user, three clients and three
+    // invoices, so it gets its own budget per address.
+    demoStart: rateLimit({
+      ...common,
+      windowMs: 60 * 60 * 1000,
+      limit: 60,
+      // A visitor who already has a workspace is not starting one.
+      skip: (req: Request) => Boolean(req.user),
+      handler: (_req, res) => {
+        res
+          .status(429)
+          .type('html')
+          .send(
+            '<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Too many demo workspaces · InvoiceDesk</title><link rel="stylesheet" href="/styles.css" /></head><body><div class="error-wrap"><div class="error-card"><div class="error-code">429</div><h1>Too many demo workspaces</h1><p>This address opened a lot of them in the last hour. Try again a little later.</p></div></div></body></html>',
+          );
+      },
+    }),
     publicPay: rateLimit({
       ...common,
       windowMs: 60 * 1000,

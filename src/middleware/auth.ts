@@ -53,7 +53,10 @@ export const requireApiAuth: RequestHandler = (req, _res, next) => {
 
 export const requirePageAuth: RequestHandler = (req, res, next) => {
   if (!req.user) {
-    res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
+    const next_ = encodeURIComponent(req.originalUrl);
+    // In demo mode a visitor without a session is handed a workspace of their
+    // own instead of a sign-in form.
+    res.redirect(req.app.locals.demoMode ? `/?next=${next_}` : `/login?next=${next_}`);
     return;
   }
   next();

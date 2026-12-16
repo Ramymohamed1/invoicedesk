@@ -105,11 +105,17 @@ function sameOriginGuard() {
 export interface AppOptions {
   /** Brute force protection. Off by default in the test run. */
   rateLimit?: boolean;
+  /** Public demo: every visitor gets a workspace of their own. Defaults to env.demoMode. */
+  demoMode?: boolean;
 }
 
 export function createApp(options: AppOptions = {}): express.Express {
   const rateLimitEnabled = options.rateLimit ?? !env.isTest;
+  const demoMode = options.demoMode ?? env.demoMode;
   const app = express();
+
+  // The routes and views that behave differently for a demo visitor read this.
+  app.locals.demoMode = demoMode;
 
   app.disable('x-powered-by');
   // Behind a proxy the visitor's address arrives in X-Forwarded-For; without
@@ -125,8 +131,9 @@ export function createApp(options: AppOptions = {}): express.Express {
   app.use(authenticate);
   app.use(sameOriginGuard());
 
-  if (rateLimitEnabled) {
-    const limiters = createRateLimiters();
+  const limiters = rateLimitEnabled ? createRateLimiters() : null;
+
+  if (limiters) {
     app.use('/login', limiters.login);
     app.use('/api/v1/auth/login', limiters.login);
     app.use('/register', limiters.register);
@@ -134,10 +141,23 @@ export function createApp(options: AppOptions = {}): express.Express {
     app.use('/i', limiters.publicRead);
     // A public link holder can only file a payment claim; the owner confirms it.
     app.post('/i/:publicId/claim', limiters.publicPay);
+
+    // Only the landing page creates a workspace, so only that route needs a
+    // budget against a script asking for thousands of them.
+    if (demoMode) app.get('/', limiters.demoStart);
+  }
+
+  if (demoMode) {
+    // A demo has no accounts. Closing password sign-in also keeps the seeded
+    // showcase account out of reach: it owns the invoice the portfolio page
+    // links to, and nothing a visitor does should be able to delete it.
+    app.all(['/api/v1/auth/login', '/api/v1/auth/register'], (_req, res) => {
+      res.status(403).json({ error: { message: 'This demo has no accounts. Reload the home page to get a workspace.' } });
+    });
   }
 
   app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', uptime: process.uptime() });
+    res.json({ status: 'ok', uptime: process.uptime(), demoMode });
   });
 
   app.use('/i', publicRouter);

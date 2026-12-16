@@ -2,6 +2,7 @@ import { Router } from 'express';
 import * as auth from '../controllers/pages/auth.controller';
 import * as clients from '../controllers/pages/client.controller';
 import * as dashboard from '../controllers/pages/dashboard.controller';
+import * as demo from '../controllers/pages/demo.controller';
 import * as home from '../controllers/pages/home.controller';
 import * as invoices from '../controllers/pages/invoice.controller';
 import * as settings from '../controllers/pages/settings.controller';
@@ -16,6 +17,9 @@ pageRouter.post('/login', auth.login);
 pageRouter.get('/register', auth.showRegister);
 pageRouter.post('/register', auth.register);
 pageRouter.post('/logout', auth.logout);
+
+// Rebuilds the visitor's own demo workspace. Only a guest session can use it.
+pageRouter.post('/demo/reset', requirePageAuth, demo.reset);
 
 pageRouter.get('/dashboard', requirePageAuth, dashboard.show);
 

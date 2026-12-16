@@ -15,6 +15,9 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters long'),
   JWT_EXPIRES_IN: z.string().default('7d'),
   APP_URL: z.string().default('http://localhost:3000'),
+  // "true" or "false". Left unset, production is a public demo and anything
+  // else is a normal app.
+  DEMO_MODE: z.enum(['true', 'false']).optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -49,6 +52,10 @@ export const env = {
   isProduction: raw.NODE_ENV === 'production',
   isTest: raw.NODE_ENV === 'test',
   isDevelopment: raw.NODE_ENV === 'development',
+  // A deployed copy of this repository is a public demo unless it says
+  // otherwise: a visitor lands in a workspace of their own, no account needed.
+  // DEMO_MODE=false turns it into an ordinary app with real accounts.
+  demoMode: raw.DEMO_MODE === undefined ? raw.NODE_ENV === 'production' : raw.DEMO_MODE === 'true',
 };
 
 export type Env = typeof env;

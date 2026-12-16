@@ -1,12 +1,35 @@
 import { createApp } from './app';
 import { env } from './config/env';
+import { sweepGuests } from './lib/demo-workspace';
 import { prisma } from './models/prisma';
 
 const app = createApp();
 
 const server = app.listen(env.PORT, () => {
   console.log(`InvoiceDesk running at http://localhost:${env.PORT} (${env.NODE_ENV})`);
+  if (env.demoMode) {
+    console.log('Demo mode: every visitor gets a workspace of their own. Set DEMO_MODE=false to turn it off.');
+    scheduleGuestSweep();
+  }
 });
+
+/**
+ * Guest workspaces are disposable, so the ones nobody came back to are deleted
+ * instead of kept forever. The timers are unref'd so they never hold the
+ * process open, and a failed sweep must not take the app down.
+ */
+function scheduleGuestSweep(): void {
+  const run = (): void => {
+    void sweepGuests()
+      .then((count) => {
+        if (count > 0) console.log(`Removed ${count} demo workspace${count === 1 ? '' : 's'} nobody came back to.`);
+      })
+      .catch((error: unknown) => console.error('Demo workspace sweep failed', error));
+  };
+
+  setTimeout(run, 60_000).unref();
+  setInterval(run, 6 * 60 * 60 * 1000).unref();
+}
 
 async function shutdown(signal: string): Promise<void> {
   console.log(`\n${signal} received, shutting down.`);

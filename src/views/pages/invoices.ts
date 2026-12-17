@@ -277,7 +277,7 @@ ${
   </div>
 
   <div class="stack">
-    <div class="card">
+    ${invoice.status === 'DRAFT' ? '' : `<div class="card">
       <div class="card-head"><h2>Share with client</h2></div>
       <div class="card-body">
         <p class="small muted" style="margin-bottom:10px">Anyone with this link can view the invoice and tell you they have paid. Only you can mark it paid. No login needed.</p>
@@ -287,7 +287,7 @@ ${
         </div>
         <div style="margin-top:12px"><a class="small" href="${escapeHtml(publicUrl)}" target="_blank" rel="noopener">Open public page</a></div>
       </div>
-    </div>
+    </div>`}
 
     <div class="card">
       <div class="card-head"><h2>Details</h2></div>

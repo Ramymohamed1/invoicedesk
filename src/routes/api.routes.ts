@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import * as auth from '../controllers/api/auth.controller';
+import * as demo from '../controllers/api/demo.controller';
 import * as clients from '../controllers/api/client.controller';
 import * as dashboard from '../controllers/api/dashboard.controller';
 import * as invoices from '../controllers/api/invoice.controller';
+import { openapiSpec } from '../docs/openapi';
 import { requireApiAuth } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { loginSchema, registerSchema } from '../validation/auth.schema';
@@ -10,6 +12,18 @@ import { clientSchema } from '../validation/client.schema';
 import { invoiceInputSchema, invoiceStatusSchema } from '../validation/invoice.schema';
 
 export const apiRouter = Router();
+
+// The spec that the Swagger UI page at /docs renders.
+apiRouter.get('/openapi.json', (_req, res) => {
+  res.json(openapiSpec);
+});
+
+// Read-only sample data, so the documentation can be tried without an account.
+// Nothing here writes, and nothing here can reach a visitor's workspace.
+apiRouter.get('/demo/summary', demo.summary);
+apiRouter.get('/demo/clients', demo.clients);
+apiRouter.get('/demo/invoices', demo.invoices);
+apiRouter.get('/demo/invoices/:number', demo.invoiceByNumber);
 
 apiRouter.post('/auth/register', validateBody(registerSchema), auth.register);
 apiRouter.post('/auth/login', validateBody(loginSchema), auth.login);

@@ -7,6 +7,7 @@ import { AUTH_COOKIE, authenticate } from './middleware/auth';
 import { errorHandler, notFoundHandler } from './middleware/error';
 import { createRateLimiters } from './middleware/rate-limit';
 import { apiRouter } from './routes/api.routes';
+import { docsRouter } from './routes/docs.routes';
 import { pageRouter } from './routes/page.routes';
 import { publicRouter } from './routes/public.routes';
 
@@ -139,6 +140,8 @@ export function createApp(options: AppOptions = {}): express.Express {
     app.use('/register', limiters.register);
     app.use('/api/v1/auth/register', limiters.register);
     app.use('/i', limiters.publicRead);
+    // The demo API is public too, so it gets the same read budget as a shared link.
+    app.use('/api/v1/demo', limiters.publicRead);
     // A public link holder can only file a payment claim; the owner confirms it.
     app.post('/i/:publicId/claim', limiters.publicPay);
 
@@ -162,6 +165,7 @@ export function createApp(options: AppOptions = {}): express.Express {
 
   app.use('/i', publicRouter);
   app.use('/api/v1', apiRouter);
+  app.use('/docs', docsRouter);
   app.use('/', pageRouter);
 
   app.use(notFoundHandler);

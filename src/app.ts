@@ -85,11 +85,6 @@ function sameOriginGuard() {
       }
     }
 
-    // Browsers send "Origin: null" for some sandboxed or opaque documents. That
-    // is not a usable signal, and the cookie's SameSite=Lax already stops those
-    // requests from carrying the session in the first place.
-    if (source === 'null') return next();
-
     let sourceHost: string | null = null;
     try {
       sourceHost = new URL(source).host;
